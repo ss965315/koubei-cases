@@ -1032,7 +1032,7 @@ function parsePhotoLines(text){
   return out;
 }
 function openPhotoBatch(){
-  const ov=openOverlay(`<div class="modal" style="max-width:720px"><div class="modal-h"><span class="modal-t">📸 批次勾術前／術後</span><button class="btn btn-icon" data-close>✕</button></div>
+  const ov=openOverlay(`<div class="modal" style="max-width:720px"><div class="modal-h"><span class="modal-t">📸 批次勾選（術前／術後／官網／社群）</span><button class="btn btn-icon" data-close>✕</button></div>
   <div class="modal-b">
     <p class="hint">把拍攝通知整段貼進來，一行一則。系統會找出<b>分院、術前／術後／官網／社群、顧客姓名</b>，例如：<br><code>11/2(一)巨蛋美加 眼袋術前 蕭美蓉＋羅桂香</code><br><code>11/23 1430@北屯美加有一眼袋術前需拍攝，客名林家億</code></p>
     <textarea id="pb-text" style="width:100%;min-height:140px;font:inherit"></textarea>
@@ -1040,28 +1040,39 @@ function openPhotoBatch(){
   </div>
   <div class="modal-f"><span class="grow"></span><button class="btn" data-close>取消</button><button class="btn" id="pb-check">① 檢查</button><button class="btn btn-primary" id="pb-ok" disabled>② 確認勾選</button></div></div>`);
   const root=ov.el; let rows=[];
-  const lbl=c=>`${esc(c.name||'')}｜${c.branch}｜銷售 ${c.saleDate||'未填'}｜${esc(c.code||'')}${c.cbPre?'｜已勾術前':''}${c.cbPost?'｜已勾術後':''}`;
+  const lbl=c=>`${esc(c.name||'')}｜${c.branch}｜銷售 ${c.saleDate||'未填'}｜${esc(c.code||'')}${c.cbPre?'｜已勾術前':''}${c.cbPost?'｜已勾術後':''}${c.cbWeb?'｜已上官網':''}${c.cbSocial?'｜已上社群':''}`;
   const red=s=>`<span style="color:var(--danger,#B00020)">${s}</span>`, warn=s=>`<span style="color:#B8860B">${s}</span>`;
   root.querySelector('#pb-check').addEventListener('click',()=>{
     rows=parsePhotoLines(root.querySelector('#pb-text').value);
-    let k=0;
+    let k=0; const cnt={ok:0,ask:0,had:0,miss:0};
+    const ok=s=>`<span style="color:#2E7D32">${s}</span>`, gray=s=>`<span style="color:var(--text3,#888)">${s}</span>`;
     const body=rows.map(r=>{
       const act=f=>({cbPost:'<b style="color:var(--pink,#C2185B)">術後</b>',cbPre:'<b>術前</b>',cbWeb:'<b style="color:#6A3FB5">已上官網</b>',cbSocial:'<b style="color:#6A3FB5">已上社群</b>'})[f];
-      if(!r.groups.length)return `<tr><td>${esc(r.line)}</td><td>—</td><td>${red(`✕ 找不到顧客${r.br?`（${r.br}）`:''}，請手動勾`)}</td></tr>`;
+      const flat=r.line.replace(/\s/g,'');
+      if(!r.groups.length){cnt.miss++;return `<tr style="background:#FDECEC"><td>${esc(r.line)}</td><td>—</td><td>${red(`✕ 找不到顧客${r.br?`（${r.br}）`:''}，請手動勾`)}</td></tr>`;}
       return r.groups.map((g,gi)=>{
         g.idx=k++;
         const off=g.fuzzy||!!r.hold;   // 預設不勾，要自己選
+        // 同名多筆，但這行寫的銷售日只對到其中一筆 → 已經確定，不用再提醒
+        const bySale=!g.fuzzy&&g.matches.length>1&&g.matches.filter(c=>c.saleDate&&flat.includes(c.saleDate)).length===1&&flat.includes(g.matches[0].saleDate);
+        const had=!off&&g.matches[0]&&g.matches[0][g.flag];   // 本來就勾了
         const opts=g.matches.map((c,j)=>`<option value="${j}">${lbl(c)}</option>`).join('');
-        let cell;
-        if(!g.matches.length)cell=red(`✕ 找不到「${esc(g.key)}」`);
+        let cell, st;
+        if(!g.matches.length){cell=red(`✕ 找不到「${esc(g.key)}」`);st='miss';}
         else{
-          const note=[r.hold&&`⚠ ${r.hold}，預設不勾，確定已拍再選`,g.fuzzy&&`⚠ 找不到「${esc(g.key)}」，是不是其中一位？`,!g.fuzzy&&g.matches.length>1&&`⚠ 「${esc(g.key)}」有 ${g.matches.length} 筆，請確認`].filter(Boolean);
-          cell=(note.length?warn(note.join('<br>'))+'<br>':'')+`<select data-pb="${g.idx}" style="max-width:100%">${off?`<option value="-1" selected>（不要勾）</option>${opts}`:`${opts}<option value="-1">（不要勾）</option>`}</select>`;
+          const note=[r.hold&&`⚠ ${r.hold}，預設不勾，確定已拍再選`,g.fuzzy&&`⚠ 找不到「${esc(g.key)}」，是不是其中一位？`,!g.fuzzy&&!bySale&&g.matches.length>1&&`⚠ 「${esc(g.key)}」有 ${g.matches.length} 筆，請確認`].filter(Boolean);
+          st=note.length?'ask':had?'had':'ok';
+          const tip=st==='ask'?warn(note.join('<br>')):st==='had'?gray('已經勾過了，不會有變化'):bySale?ok(`✓ 同名 ${g.matches.length} 筆，已依銷售日對到`):ok('✓ 對到了');
+          cell=tip+'<br>'+`<select data-pb="${g.idx}" style="max-width:100%">${off?`<option value="-1" selected>（不要勾）</option>${opts}`:`${opts}<option value="-1">（不要勾）</option>`}</select>`;
         }
-        return `<tr>${gi===0?`<td rowspan="${r.groups.length}">${esc(r.line)}</td>`:''}<td>${act(g.flag)}${g.flag==='cbPre'&&r.date?`<div class="mono" style="font-size:10px;color:#8A1C1C">＋手術日 ${r.date.slice(5).replace('-','/')}</div>`:''}</td><td>${cell}</td></tr>`;
+        cnt[st]++;
+        const bg={ask:'background:#FFF8E1',miss:'background:#FDECEC',had:'opacity:.55',ok:''}[st];
+        return `<tr style="${bg}">${gi===0?`<td rowspan="${r.groups.length}">${esc(r.line)}</td>`:''}<td>${act(g.flag)}${g.flag==='cbPre'&&r.date?`<div class="mono" style="font-size:10px;color:#8A1C1C">＋手術日 ${r.date.slice(5).replace('-','/')}</div>`:''}</td><td>${cell}</td></tr>`;
       }).join('');
     }).join('');
-    root.querySelector('#pb-prev').innerHTML=rows.length?`<table class="case-table" style="width:100%"><thead><tr><th>貼上的內容</th><th>要勾</th><th>對應案例</th></tr></thead><tbody>${body}</tbody></table>`:'<p class="hint">沒有找到寫「術前」或「術後」的行</p>';
+    const pill=(n,t,c)=>n?`<span style="display:inline-block;padding:3px 10px;border-radius:12px;margin:0 6px 6px 0;font-size:13px;${c}">${t} ${n}</span>`:'';
+    const sum=pill(cnt.ok,'✓ 會勾','background:#E8F5E9;color:#2E7D32')+pill(cnt.ask,'⚠ 要你確認','background:#FFF8E1;color:#8A6D00')+pill(cnt.miss,'✕ 找不到','background:#FDECEC;color:#B00020')+pill(cnt.had,'已勾過','background:#EEE;color:#666');
+    root.querySelector('#pb-prev').innerHTML=rows.length?`<div>${sum}${cnt.ask?'<span class="hint">只要看<b style="background:#FFF8E1">黃色</b>的就好</span>':''}</div><table class="case-table" style="width:100%"><thead><tr><th>貼上的內容</th><th>要勾</th><th>對應案例</th></tr></thead><tbody>${body}</tbody></table>`:'<p class="hint">沒有找到寫「術前」「術後」「官網」「社群」的行</p>';
     root.querySelector('#pb-ok').disabled=!root.querySelector('[data-pb]');
   });
   root.querySelector('#pb-ok').addEventListener('click',async()=>{
